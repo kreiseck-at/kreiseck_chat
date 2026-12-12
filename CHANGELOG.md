@@ -1,3 +1,13 @@
+## 0.24.0
+
+* Videos and files can show a preview: an `AttachmentKind.video` or
+  `AttachmentKind.file` attachment with a `thumbnail` or `thumbnailUrl` is
+  drawn as a tile — the video with a play symbol and its name on the picture,
+  a document with the top of its first page above the name. A tap still calls
+  `onOpenAttachment`. Without a preview the file row is unchanged.
+* **Fixed:** a message with photos and other attachments showed only the
+  photos; videos and files now follow below the album.
+
 ## 0.23.1
 
 * New `MessageBubble.showMeta` (default `true`, so nothing changes for
