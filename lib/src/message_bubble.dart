@@ -70,7 +70,8 @@ class MessageBubble extends StatefulWidget {
   /// Called with an emoji when the user reacts.
   final void Function(String emoji)? onReact;
 
-  /// Called when the user taps a non-image attachment (e.g. a file).
+  /// Called when the user taps a non-image attachment: a video or a file, with
+  /// or without a preview.
   final void Function(ChatAttachment attachment)? onOpenAttachment;
 
   /// Called when the user taps an image in the album, with the message's full
@@ -700,7 +701,8 @@ class _ReplyQuote extends StatelessWidget {
 
 /// Renders a message's attachments as a WhatsApp-style album: a single large
 /// image, or a 2-column grid for multiple, with a "+N" overlay past four.
-/// Non-image attachments fall back to a file row.
+/// Videos and files with a preview image follow as a tile of their own, all
+/// other attachments as a file row.
 class _Album extends StatelessWidget {
   const _Album({
     required this.attachments,
@@ -732,32 +734,155 @@ class _Album extends StatelessWidget {
         .where((a) => a.kind == AttachmentKind.image && _providerFor(a) != null)
         .toList();
 
-    if (images.isEmpty) {
-      // File/other attachments: simple rows.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: attachments
-            .map(
-              (a) => Padding(
-                padding: const EdgeInsets.all(6),
-                child: GestureDetector(
-                  onTap: onOpen == null ? null : () => onOpen!(a),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.insert_drive_file_outlined, size: 20),
-                      const SizedBox(width: 6),
-                      Flexible(child: Text(a.fileName ?? strings.file)),
-                    ],
+    final others = attachments.where((a) => !images.contains(a)).toList();
+    if (others.isEmpty) return _images(images);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (images.isNotEmpty) _images(images),
+        for (final (i, a) in others.indexed)
+          if (_previewFor(a) case final preview?)
+            Padding(
+              padding: EdgeInsets.only(top: images.isEmpty && i == 0 ? 0 : _gap),
+              child: a.kind == AttachmentKind.video
+                  ? _video(a, preview)
+                  : _document(a, preview),
+            )
+          else
+            _fileRow(a),
+      ],
+    );
+  }
+
+  /// Vorschaubild eines Videos oder einer Datei. Anders als bei Bildern zählt
+  /// [ChatAttachment.url] nicht: sie zeigt auf die Datei selbst.
+  ImageProvider? _previewFor(ChatAttachment a) => switch (a.kind) {
+        AttachmentKind.video || AttachmentKind.file => a.thumbnail ??
+            (a.thumbnailUrl == null
+                ? null
+                : theme.imageProvider(a.thumbnailUrl!)),
+        _ => null,
+      };
+
+  Widget _fileRow(ChatAttachment a) => Padding(
+        padding: const EdgeInsets.all(6),
+        child: GestureDetector(
+          onTap: onOpen == null ? null : () => onOpen!(a),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.insert_drive_file_outlined, size: 20),
+              const SizedBox(width: 6),
+              Flexible(child: Text(a.fileName ?? strings.file)),
+            ],
+          ),
+        ),
+      );
+
+  /// Hülle einer Vorschau: ein Knopf mit dem Namen der Datei.
+  Widget _previewButton(ChatAttachment a, Widget child) => Semantics(
+        // Eigener Knoten: sonst geht der Knopf in der ganzen Blase auf.
+        container: true,
+        button: true,
+        label: a.fileName ?? strings.file,
+        excludeSemantics: true,
+        onTap: onOpen == null ? null : () => onOpen!(a),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onOpen == null ? null : () => onOpen!(a),
+          child: child,
+        ),
+      );
+
+  /// Standbild mit Abspiel-Zeichen; Name (oder Format und Größe) klein unten.
+  Widget _video(ChatAttachment a, ImageProvider preview) => _previewButton(
+        a,
+        AspectRatio(
+          aspectRatio: 1.6,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ..._picture(preview, broken: true),
+              const Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Icon(
+                      Icons.play_arrow_rounded,
+                      size: 40,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
-            )
-            .toList(),
+              if (a.fileName != null)
+                Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Container(
+                    margin: const EdgeInsets.all(6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      a.fileName!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.typography.timestamp
+                          .copyWith(color: Colors.white),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       );
-    }
 
+  /// Oberer Teil der ersten Seite, darunter die gewohnte Datei-Zeile. Die Seite
+  /// füllt die Breite; abgeschnitten wird nur unten.
+  Widget _document(ChatAttachment a, ImageProvider preview) => _previewButton(
+        a,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AspectRatio(
+              aspectRatio: 1.6,
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                // Eine weiße Seite in einer weißen Blase braucht eine Kante.
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: theme.colors.incomingText.withValues(alpha: 0.2),
+                    ),
+                  ),
+                ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: _picture(
+                    preview,
+                    fit: BoxFit.fitWidth,
+                    alignment: Alignment.topCenter,
+                    broken: true,
+                  ),
+                ),
+              ),
+            ),
+            _fileRow(a),
+          ],
+        ),
+      );
+
+  Widget _images(List<ChatAttachment> images) {
     void open(int index) => onOpenImages?.call(images, index);
 
     // Ein Bild: breit über die Bubble, leicht liegendes Format.
@@ -821,22 +946,7 @@ class _Album extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          // Platzhalterfläche, damit die Bubble sofort steht und das Bild
-          // sauber einblendet, statt „leer -> plopp".
-          Container(color: theme.colors.incomingBubble),
-          Image(
-            image: provider,
-            fit: BoxFit.cover,
-            frameBuilder: (context, child, frame, wasSyncLoaded) {
-              if (wasSyncLoaded) return child;
-              return AnimatedOpacity(
-                opacity: frame == null ? 0 : 1,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOut,
-                child: child,
-              );
-            },
-          ),
+          ..._picture(provider),
           if (plusMore > 0)
             Container(
               color: Colors.black54,
@@ -854,6 +964,34 @@ class _Album extends StatelessWidget {
       ),
     );
   }
+
+  /// Platzhalterfläche und das Bild darüber: so steht die Bubble sofort und das
+  /// Bild blendet sauber ein, statt „leer -> plopp". Mit [broken] bleibt bei
+  /// einem unlesbaren Bild nur die Fläche.
+  List<Widget> _picture(
+    ImageProvider provider, {
+    BoxFit fit = BoxFit.cover,
+    Alignment alignment = Alignment.center,
+    bool broken = false,
+  }) =>
+      [
+        Container(color: theme.colors.incomingBubble),
+        Image(
+          image: provider,
+          fit: fit,
+          alignment: alignment,
+          errorBuilder: broken ? (_, _, _) => const SizedBox.shrink() : null,
+          frameBuilder: (context, child, frame, wasSyncLoaded) {
+            if (wasSyncLoaded) return child;
+            return AnimatedOpacity(
+              opacity: frame == null ? 0 : 1,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              child: child,
+            );
+          },
+        ),
+      ];
 }
 
 class _Reactions extends StatelessWidget {

@@ -8,6 +8,10 @@ enum AttachmentKind { image, video, file, audio }
 /// Backend-agnostic: it carries references, not bytes. Provide [thumbnail] (an
 /// in-memory image) or [thumbnailUrl] for a preview; [url] points at the full
 /// asset the host opens.
+///
+/// A video or file with a preview is drawn as a tile (the video with a play
+/// symbol, a document with the top of its first page above the name); without
+/// one it stays a plain file row.
 class ChatAttachment {
   /// Creates an attachment.
   const ChatAttachment({
